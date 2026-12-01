@@ -7,6 +7,8 @@ major version may need a project to change something; minor and patch versions n
 
 ## v0.1.1
 
+- Template: adding or removing a label re-runs CI, so `security-override` takes effect at once
+  (projects started from v0.1.0: copy the `pull_request:` trigger from `template/.github/workflows/ci.yml`).
 - Security: no more "cache will never get invalidated" warning on projects without Python.
 - kit-protect: reports the features a free plan doesn't offer on a private repository (rulesets,
   secret scanning, private vulnerability reports) as skipped, not failed.

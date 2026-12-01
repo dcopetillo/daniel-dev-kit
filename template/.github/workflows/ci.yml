@@ -10,6 +10,8 @@ name: CI
 
 on:
   pull_request:
+    # labeled/unlabeled: adding or removing `security-override` re-runs the checks with it.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   schedule:
