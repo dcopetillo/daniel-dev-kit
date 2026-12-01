@@ -1,0 +1,48 @@
+# An AI review of one pull request, by Claude, posted as a comment. Two ways to ask:
+#   - add the label `ai-review` to the pull request (through ai-review-request.yml), or
+#   - Actions -> AI review -> Run workflow, with the pull request's number.
+#
+# GitHub runs this file from main only (`workflow_run` and `workflow_dispatch` both do), so it is
+# the one place the key is used, and no branch can change it for its own review. The reviewer's
+# instructions are .github/ai-review/prompt.md, also read from main. The model and its limits can
+# be set with the repository variables AI_REVIEW_MODEL and AI_REVIEW_MAX_TURNS.
+name: AI review
+
+on:
+  # zizmor flags workflow_run because it runs with the repository's secrets. That's the point here,
+  # and it's safe because nothing from the pull request runs: see the kit's ai-review.yml.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["AI review request"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request's number
+        type: number
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: ai-review-${{ inputs.pr || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: AI review
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.pull_requests[0].number)
+    permissions:
+      contents: read # the code, to read it
+      pull-requests: write # the review comment, posted by a job that never runs the model
+    uses: @@KIT_REPO@@/.github/workflows/ai-review.yml@@@KIT_SHA@@ # @@KIT_VERSION@@
+    with:
+      pr-number: ${{ inputs.pr || github.event.workflow_run.pull_requests[0].number }}
+      require-label: ${{ github.event_name == 'workflow_run' }}
+      model: ${{ vars.AI_REVIEW_MODEL || 'sonnet' }}
+      max-turns: ${{ fromJSON(vars.AI_REVIEW_MAX_TURNS || '30') }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

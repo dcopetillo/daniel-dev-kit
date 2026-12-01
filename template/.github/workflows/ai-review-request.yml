@@ -1,0 +1,23 @@
+# Step 1 of 2 for an AI review: you add the label `ai-review` to a pull request and this tiny
+# workflow fires. It has no permissions and no secrets on purpose. When it completes, GitHub starts
+# ai-review.yml (step 2) from main's copy, which is the only place the Claude key is used.
+name: AI review request
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: ai-review-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  request:
+    name: Ask for a review
+    if: github.event.label.name == 'ai-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Review requested. ai-review.yml runs next, from main."

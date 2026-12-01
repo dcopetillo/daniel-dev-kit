@@ -1,0 +1,70 @@
+# Reusable: deploy one project to one GitHub environment. A project's ci.yml calls it only on a push
+# to main, only after its checks and security jobs pass, and only when the repository variable
+# DEPLOY_COMMAND is set (e.g. `npm run deploy`).
+#
+# The environment is where the deploy's secrets live (Settings -> Environments -> production), so
+# no other job can read them. There you can also require your own approval before each deploy,
+# and allow only `main` to deploy. Deploys never cancel each other: a half-finished deploy is worse
+# than a late one.
+name: Deploy (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: The command that deploys, e.g. `npm run deploy`
+        type: string
+        required: true
+      environment:
+        type: string
+        default: production
+      url:
+        description: Where the deployed site lives, shown on the run
+        type: string
+        default: ""
+      node-version:
+        type: string
+        default: "22"
+    secrets:
+      DEPLOY_TOKEN:
+        description: Your host's deploy token. Keep it in the environment's secrets, where only this job reads it.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.url }}
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: hashFiles('package.json') != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install from the lockfile
+        run: |
+          if   [ -f package-lock.json ]; then npm ci
+          elif [ -f pnpm-lock.yaml ];    then corepack enable && pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ];         then corepack enable && yarn install --immutable
+          fi
+
+      - name: Deploy
+        env:
+          COMMAND: ${{ inputs.command }}
+          # One token, by one name, for any host (Netlify, Vercel, Cloudflare, Fly...): your
+          # deploy script reads DEPLOY_TOKEN and hands it to the host's CLI.
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: bash -euo pipefail -c "$COMMAND"

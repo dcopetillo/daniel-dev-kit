@@ -1,0 +1,19 @@
+# The kit's own Actions pins move once a month in one grouped pull request. New releases sit for
+# seven days first (cooldown), which gives the community time to catch a broken or malicious one.
+# Major versions can break things, so I move those by hand after reading their release notes.
+# Security updates for a pinned action come as soon as there's an advisory, whatever the schedule.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

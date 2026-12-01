@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# kit-release <vX.Y.Z>: release a new version of the kit, so projects can move to it.
+#
+# Checks you're on an up-to-date, clean main and that CHANGELOG.md has a "## vX.Y.Z" section, then
+# tags that commit and pushes the tag. Each project's Dependabot then proposes the new version in
+# one pull request, where its CI proves the new kit works for it before you merge.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+version="${1:-}"
+case "$version" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "usage: kit-release vX.Y.Z (semantic version: major.minor.patch)" ;; esac
+cd "$KIT_HOME"
+[ "$(git branch --show-current)" = main ] || die "release from main"
+[ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
+git fetch -q origin main
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main isn't the same as GitHub's: pull or push first"
+git rev-parse -q --verify "refs/tags/$version" > /dev/null && die "$version already exists"
+grep -q "^## $version" CHANGELOG.md || die "CHANGELOG.md has no '## $version' section: say what changed first"
+
+git tag -a "$version" -m "daniel-dev-kit $version"
+git push -q origin "refs/tags/$version"
+ok "released $version ($(git rev-parse --short HEAD))"
+say "Projects get it through Dependabot; a new project pins it from now on."

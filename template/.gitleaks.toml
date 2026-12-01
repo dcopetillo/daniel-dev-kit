@@ -1,0 +1,9 @@
+# gitleaks (the secret scanner in the pre-commit hook and in CI): every default rule stays on.
+# For a false alarm (a made-up value in a test, a vendor's documented example), allow that exact
+# value below, with a description saying why it's safe. Never allow a whole file or a whole rule.
+[extend]
+useDefault = true
+
+# [[allowlists]]
+# description = "The made-up key the login tests use"
+# regexes = ['''^sk-test-not-a-real-key-123$''']

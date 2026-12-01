@@ -1,0 +1,146 @@
+# Reusable: the security checks for one project. A project's ci.yml calls it on every pull request,
+# every push to main and once a week (new advisories appear for code that hasn't changed).
+#
+#   Secrets       gitleaks reads the commits (a pull request's own commits; the whole history on
+#                 main and on the weekly run). Its settings: the project's .gitleaks.toml.
+#   Dependencies  osv-scanner reads every lockfile against the OSV database of known
+#                 vulnerabilities. Accepting one: osv-scanner.toml, with a reason and an end date.
+#   Code          Semgrep's default rules, errors only. On a pull request only findings the pull
+#                 request adds count (--baseline-commit), so an old finding never blocks new work.
+#
+# All three scanners always run, so a single run lists every problem. The job fails closed: if a
+# scanner can't even start (a download fails, say), that counts as a failure too.
+# The label `security-override` on a pull request lets a dependency or code finding through, and the
+# run says so. Never a secret: a real one must be revoked, and a false alarm goes in .gitleaks.toml.
+#
+# Each tool is pinned to one release and verified against the SHA-256 published with it, so a
+# tampered download stops the job. The same versions are in lib/versions.sh for bin/kit-check;
+# tests/run.sh fails if the two disagree.
+name: Security (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      semgrep-config:
+        description: Semgrep rule sets, space-separated
+        type: string
+        default: p/default
+      override-label:
+        type: string
+        default: security-override
+
+permissions:
+  contents: read
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  OSV_VERSION: 2.7.1
+  OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+  SEMGREP_VERSION: 1.187.0
+
+jobs:
+  security:
+    name: Secrets, dependencies, code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks and Semgrep's baseline read the history
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+
+      - name: Fetch the scanners (pinned, checksums checked)
+        run: |
+          tools="$RUNNER_TEMP/tools"; mkdir -p "$tools"; cd "$tools"
+          get() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"; }
+          get "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks.tar.gz
+          echo "$GITLEAKS_SHA256  gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz gitleaks
+          get "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64" osv-scanner
+          echo "$OSV_SHA256  osv-scanner" | sha256sum --check --strict
+          chmod +x osv-scanner
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: Secrets (gitleaks)
+        id: secrets
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -n "$BASE" ]; then
+            range=(--log-opts="$BASE..$HEAD")
+            echo "Reading this pull request's commits."
+          else
+            range=()
+            echo "Reading the whole history."
+          fi
+          gitleaks git --redact --no-banner "${range[@]}" .
+
+      - name: Dependencies (osv-scanner)
+        id: dependencies
+        continue-on-error: true
+        run: |
+          set +e
+          osv-scanner scan source --recursive --format markdown . > "$RUNNER_TEMP/osv.md"
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/osv.md"
+          case "$code" in
+            0)   echo "No known vulnerabilities in the lockfiles." ;;
+            128) echo "No lockfiles here, so no dependencies to check." ;;
+            1)   { echo "### Known vulnerabilities in dependencies"; echo; cat "$RUNNER_TEMP/osv.md"; } >> "$GITHUB_STEP_SUMMARY"
+                 echo "::error::A dependency has a known vulnerability. Update it, or accept it in osv-scanner.toml with a reason and an end date."
+                 exit 1 ;;
+            *)   echo "::error::osv-scanner couldn't run (exit $code)."; exit 1 ;;
+          esac
+
+      - name: Code (Semgrep)
+        id: code
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          CONFIGS: ${{ inputs.semgrep-config }}
+        run: |
+          args=(scan --metrics off --error --severity ERROR)
+          for c in $CONFIGS; do args+=(--config "$c"); done
+          if [ -n "$BASE" ]; then
+            args+=(--baseline-commit "$BASE")
+            echo "Counting only what this pull request adds."
+          fi
+          uvx "semgrep==$SEMGREP_VERSION" "${args[@]}" .
+
+      - name: Gate
+        env:
+          SECRETS: ${{ steps.secrets.outcome }}
+          DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CODE: ${{ steps.code.outcome }}
+          OVERRIDE: ${{ contains(github.event.pull_request.labels.*.name, inputs.override-label) }}
+          LABEL: ${{ inputs.override-label }}
+        run: |
+          {
+            echo "### Security"
+            echo
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Secrets (gitleaks) | $SECRETS |"
+            echo "| Dependencies (osv-scanner) | $DEPENDENCIES |"
+            echo "| Code (Semgrep) | $CODE |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SECRETS" = success ] && [ "$DEPENDENCIES" = success ] && [ "$CODE" = success ]; then
+            exit 0
+          fi
+          if [ "$SECRETS" != success ]; then
+            echo "::error::gitleaks found what looks like a secret. If it's real, revoke it now (it is in the history). If it's a false alarm, allow that exact value in .gitleaks.toml with a reason. The label doesn't override this."
+            exit 1
+          fi
+          if [ "$OVERRIDE" = true ]; then
+            echo "::warning::A security check failed and the label '$LABEL' lets this pull request through. The findings above still stand."
+            echo "**Overridden by the label \`$LABEL\`.** The findings still stand." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::A security check failed: open its step above for the details."
+          exit 1

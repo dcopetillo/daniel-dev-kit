@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Before each commit: gitleaks reads what's staged and stops the commit if it holds a secret, so a
+# key never enters the history. (bin/kit-hooks turns this folder on: git config core.hooksPath.)
+set -uo pipefail
+gitleaks="${GITLEAKS:-$(command -v gitleaks || echo "$HOME/.local/gitleaks/gitleaks")}"
+if [ ! -x "$gitleaks" ]; then
+  echo "pre-commit: gitleaks isn't installed. Run daniel-dev-kit/bin/kit-tools, then commit again." >&2
+  exit 1
+fi
+if ! "$gitleaks" git --pre-commit --staged --redact --no-banner --log-level warn .; then
+  echo "pre-commit: that looks like a secret (value hidden above). Nothing was committed." >&2
+  echo "pre-commit: take it out (keep it in .env, which git ignores), or if it's a made-up value, allow it in .gitleaks.toml with a reason." >&2
+  exit 1
+fi

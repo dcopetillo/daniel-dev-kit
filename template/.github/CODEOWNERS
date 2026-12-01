@@ -1,0 +1,6 @@
+# Who reviews what. With the ruleset's "require review from code owners" on, a change to these
+# paths waits for this person. CI and agent instructions are guarded most: they hold the keys.
+*                   @@@OWNER@@
+/.github/           @@@OWNER@@
+/.claude/           @@@OWNER@@
+/CLAUDE.md          @@@OWNER@@

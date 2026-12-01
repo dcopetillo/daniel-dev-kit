@@ -1,0 +1,28 @@
+# Dependabot keeps the pinned versions moving, one grouped pull request at a time.
+#
+#   github-actions  every action and the kit's workflows (pinned by commit), monthly, minor and
+#                   patch only, after a seven-day cooldown. Major versions can break things, so
+#                   move those by hand after reading the release notes.
+#   npm / uv        security updates only, the moment an advisory names a dependency
+#                   (open-pull-requests-limit 0 turns off routine version bumps; the weekly
+#                   osv-scanner run in CI catches what's vulnerable). kit-adopt writes this
+#                   block for the project's kind; add one if the project gains a package.json.
+#
+# Dependabot alerts and security updates must also be on in the repository (bin/kit-protect).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+@@DEPS_BLOCK@@

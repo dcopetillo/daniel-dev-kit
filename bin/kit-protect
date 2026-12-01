@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# kit-protect <owner/repo>: apply the kit's repository settings on GitHub. Safe to run again.
+#
+#   main          a ruleset: changes arrive only by pull request, Checks and Security must pass,
+#                 conversations must be resolved, no force-push, no deleting it
+#   merging       squash only (one tidy commit per pull request), branches deleted after merge
+#   Actions       the workflow token reads only, unless a job asks for more; Actions can't approve
+#                 pull requests
+#   alerts        Dependabot alerts and security updates; secret scanning with push protection
+#                 and private vulnerability reports, where GitHub offers them
+#   labels        ai-review (asks for an AI review), security-override (lets a finding through)
+#
+# Each setting reports ok, skip (GitHub doesn't offer it here, and why) or fail; one setting
+# failing doesn't stop the others. Rulesets and secret scanning on a *private* repository need a
+# paid GitHub plan; a public repository gets them free.
+set -uo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+repo="${1:-}"
+case "$repo" in */*) ;; *) die "usage: kit-protect <owner/repo>" ;; esac
+command -v gh > /dev/null || die "needs the GitHub CLI: brew install gh, then gh auth login"
+gh repo view "$repo" > /dev/null 2>&1 || die "can't see github.com/$repo (does it exist, and are you signed in to gh?)"
+private="$(gh api "repos/$repo" --jq .private)"
+failures=0
+
+try() { # <description> <command...>: run one setting, say how it went
+  local what="$1" out; shift
+  if out="$("$@" 2>&1)"; then ok "$what"; return 0; fi
+  case "$out" in
+    *"Upgrade to GitHub Pro"*|*"upgrade"*|*"not available"*|*"Advanced Security"*|*"HTTP 403"*|*"HTTP 422"*)
+      if [ "$private" = true ]; then
+        skip "$what: GitHub offers this on private repositories only with a paid plan"
+      else
+        skip "$what: GitHub refused ($(printf '%s' "$out" | tail -1))"
+      fi ;;
+    *) bad "$what: $(printf '%s' "$out" | tail -1)"; failures=$((failures + 1)) ;;
+  esac
+}
+
+step "Merging"
+try "squash only, branches deleted after merge" \
+  gh api -X PATCH "repos/$repo" --silent \
+    -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false \
+    -F delete_branch_on_merge=true -F allow_auto_merge=false \
+    -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY
+
+step "Actions"
+try "the workflow token reads only by default" \
+  gh api -X PUT "repos/$repo/actions/permissions/workflow" --silent \
+    -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+if [ "$repo" = "$(kit_repo)" ] && [ "$private" = true ]; then
+  try "your other private repositories may call the kit's workflows" \
+    gh api -X PUT "repos/$repo/actions/permissions/access" --silent -f access_level=user
+fi
+
+step "Alerts"
+try "Dependabot alerts" gh api -X PUT "repos/$repo/vulnerability-alerts" --silent
+try "Dependabot security updates" gh api -X PUT "repos/$repo/automated-security-fixes" --silent
+try "secret scanning and push protection" \
+  gh api -X PATCH "repos/$repo" --silent --input - <<'EOF'
+{"security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}
+EOF
+try "private vulnerability reports (SECURITY.md points here)" \
+  gh api -X PUT "repos/$repo/private-vulnerability-reporting" --silent
+
+step "Labels"
+try "ai-review" gh label create ai-review --repo "$repo" --force --color 7057ff \
+  --description "Ask Claude to review this pull request"
+try "security-override" gh label create security-override --repo "$repo" --force --color b60205 \
+  --description "Let a dependency or code finding through (never a secret)"
+
+step "Rules for main"
+ruleset="$(mktemp)"; trap 'rm -f "$ruleset"' EXIT
+cat > "$ruleset" <<EOF
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "bypass_actors": [],
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {
+      "required_approving_review_count": 0,
+      "dismiss_stale_reviews_on_push": true,
+      "require_code_owner_review": false,
+      "require_last_push_approval": false,
+      "required_review_thread_resolution": true}},
+    {"type": "required_status_checks", "parameters": {
+      "strict_required_status_checks_policy": false,
+      "required_status_checks": [
+        {"context": "$CHECK_CONTEXT_CHECKS"},
+        {"context": "$CHECK_CONTEXT_SECURITY"}]}}
+  ]
+}
+EOF
+existing="$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "main") | .id' 2>/dev/null || true)"
+if [ -n "$existing" ]; then
+  try "ruleset 'main' updated" gh api -X PUT "repos/$repo/rulesets/$existing" --silent --input "$ruleset"
+else
+  try "ruleset 'main' created" gh api -X POST "repos/$repo/rulesets" --silent --input "$ruleset"
+fi
+
+say ""
+if [ "$private" = true ]; then
+  say "github.com/$repo is private. Anything marked skip above needs a paid plan there (or the"
+  say "repository made public); until then, follow those rules by habit: GUIDE.md lists them."
+fi
+[ "$failures" -eq 0 ] || die "$failures setting(s) failed (above)"

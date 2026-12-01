@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# kit-adopt <project folder>: bring the kit's workflow into a project (new or existing).
+#
+# Copies every file in template/ that the project doesn't have yet, filled in for this project:
+# CI, the AI reviewer, Dependabot, the pull request template, the git hooks, CLAUDE.md, SECURITY.md,
+# CHANGELOG.md, docs/decisions.md and the scanners' settings. A file the project already has is
+# never overwritten: it's listed, so you can compare it with the template yourself.
+#
+# The project's workflows call the kit pinned to its latest release tag (vX.Y.Z), by commit.
+# KIT_VERSION=vX.Y.Z picks another release.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+[ $# -eq 1 ] || die "usage: kit-adopt <project folder>"
+dest="$(cd "$1" && pwd)" || die "no folder $1"
+git -C "$dest" rev-parse --show-toplevel > /dev/null 2>&1 || die "$dest isn't a git repository (git init first)"
+dest="$(git -C "$dest" rev-parse --show-toplevel)"
+
+# Which release of the kit the project pins.
+version="${KIT_VERSION:-$(git -C "$KIT_HOME" describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)}"
+[ -n "$version" ] || die "the kit has no release tag yet: tag one (bin/kit-release) so projects can pin it"
+sha="${KIT_SHA:-$(git -C "$KIT_HOME" rev-list -n 1 "$version" 2>/dev/null || true)}"
+[ -n "$sha" ] || die "no commit for kit release $version"
+kit="$(kit_repo)"
+
+project="$(basename "$dest")"
+owner="$(repo_of "$dest" | cut -d/ -f1)"
+[ -n "$owner" ] || owner="${kit%%/*}"
+today="$(date +%Y-%m-%d)"
+
+# The Dependabot block for the project's own dependencies.
+if [ -f "$dest/package.json" ]; then ecosystem=npm
+elif [ -f "$dest/pyproject.toml" ]; then ecosystem=uv
+else ecosystem=; fi
+deps_file="$(mktemp)"
+trap 'rm -f "$deps_file"' EXIT
+if [ -n "$ecosystem" ]; then
+  cat > "$deps_file" <<EOF
+  - package-ecosystem: $ecosystem
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+EOF
+fi
+
+fill() { # <template file> <destination>: copy with this project's values filled in
+  sed -e "s|@@KIT_REPO@@|$kit|g" -e "s|@@KIT_SHA@@|$sha|g" -e "s|@@KIT_VERSION@@|$version|g" \
+      -e "s|@@PROJECT@@|$project|g" -e "s|@@OWNER@@|$owner|g" -e "s|@@DATE@@|$today|g" "$1" |
+    awk -v f="$deps_file" '$0 == "@@DEPS_BLOCK@@" { while ((getline l < f) > 0) print l; next } { print }' > "$2"
+  if [ -x "$1" ]; then chmod +x "$2"; fi
+}
+
+step "Adding daniel-dev-kit $version to $project"
+added=0 kept=0
+cd "$KIT_HOME/template"
+while IFS= read -r rel; do
+  rel="${rel#./}"
+  if [ -e "$dest/$rel" ]; then
+    skip "$rel (you have one: compare with template/$rel)"
+    kept=$((kept + 1))
+  else
+    mkdir -p "$dest/$(dirname "$rel")"
+    fill "$rel" "$dest/$rel"
+    ok "$rel"
+    added=$((added + 1))
+  fi
+done < <(find . -type f ! -name .DS_Store | sort)
+
+step "Files git must never track"
+touch "$dest/.gitignore"
+for line in .env '.env.*' '!.env.example' .DS_Store node_modules/ .venv/ coverage/ .claude/settings.local.json; do
+  if grep -qxF -- "$line" "$dest/.gitignore"; then continue; fi
+  printf '%s\n' "$line" >> "$dest/.gitignore"
+  ok ".gitignore: $line"
+done
+
+step "Git hooks"
+"$KIT_HOME/bin/kit-hooks" "$dest"
+
+say ""
+say "${_bold}Done:${_reset} $added file(s) added, $kept kept as they were."
+say "Next:"
+say "  1. Read the new CLAUDE.md and fill in what the project is and its commands."
+say "  2. Commit on a branch and open a pull request: CI runs on it."
+say "  3. Once it's on GitHub: $KIT_HOME/bin/kit-protect $owner/$project"

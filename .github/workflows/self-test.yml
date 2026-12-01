@@ -1,0 +1,67 @@
+# The kit checks itself the way it checks a project, and then some: every workflow is linted for
+# mistakes (actionlint) and for security weaknesses (zizmor), every script for shell bugs
+# (shellcheck), the scripts are run end to end on throwaway repositories (tests/run.sh), and the
+# reusable workflows are run for real against the sample project in tests/fixtures/node-app.
+name: Self-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ACTIONLINT_VERSION: 1.7.12
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+  ZIZMOR_VERSION: 1.33.1
+
+jobs:
+  lint:
+    name: Lint workflows and scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: actionlint (pinned, checksum checked)
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          rendered="$(bash tests/render-template.sh "$RUNNER_TEMP/rendered")"
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml "$rendered"/*.yml
+      - name: zizmor (workflow security)
+        run: uvx "zizmor==$ZIZMOR_VERSION" --offline --min-severity medium .github/workflows "$RUNNER_TEMP/rendered"
+      - name: shellcheck
+        run: shellcheck bin/* lib/*.sh tests/*.sh template/.githooks/* .githooks/*
+
+  scripts:
+    name: Scripts, end to end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tests/run.sh
+
+  # The reusable workflows, run on the sample project exactly as a project's ci.yml runs them.
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+    with:
+      working-directory: tests/fixtures/node-app
+
+  security:
+    name: Security
+    uses: ./.github/workflows/security.yml

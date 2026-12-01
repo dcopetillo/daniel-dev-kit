@@ -1,0 +1,9 @@
+# osv-scanner (the dependency check in CI). A known vulnerability fails CI until it's fixed (update
+# the dependency) or accepted here. Accepting one needs three things: its id, why it can't hurt this
+# project, and a date to look again. On that date it fails CI again, so nothing stays accepted
+# forever by accident.
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-03-01
+# reason = "Only in a build tool on my machine, never in the shipped site; no fixed version yet."

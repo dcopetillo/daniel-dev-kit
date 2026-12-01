@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# kit-tools: install the scanners the hooks and kit-check use, at the versions CI uses.
+#
+#   gitleaks     -> ~/.local/gitleaks/gitleaks          (shared with the workspaces' push hook)
+#   osv-scanner  -> ~/.local/osv-scanner/osv-scanner
+#   Semgrep      runs through `uvx` when needed, so it needs uv (brew install uv)
+#
+# Every download is verified against the SHA-256 hash published with its release before use; if
+# the hash differs, nothing is installed.
+# Safe to run again: a tool already at the right version is left alone.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+step "Scanners"
+
+if [ -x "$GITLEAKS_BIN" ] && [ "$("$GITLEAKS_BIN" version 2>/dev/null)" = "$GITLEAKS_VERSION" ]; then
+  ok "gitleaks $GITLEAKS_VERSION"
+else
+  p="$(platform gitleaks)" || die "no pinned gitleaks build for $(uname -s) $(uname -m)"
+  sha_var="GITLEAKS_SHA256_$p"
+  dir="$(dirname "$GITLEAKS_BIN")"; mkdir -p "$dir"
+  download_checked \
+    "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_$p.tar.gz" \
+    "${!sha_var}" "$dir/gitleaks.tar.gz" || die "gitleaks download failed"
+  tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks && rm -f "$dir/gitleaks.tar.gz"
+  ok "gitleaks $GITLEAKS_VERSION installed (checksum checked)"
+fi
+
+if [ -x "$OSV_BIN" ] && "$OSV_BIN" --version 2>/dev/null | grep -q "$OSV_VERSION"; then
+  ok "osv-scanner $OSV_VERSION"
+else
+  p="$(platform osv)" || die "no pinned osv-scanner build for $(uname -s) $(uname -m)"
+  sha_var="OSV_SHA256_$p"
+  mkdir -p "$(dirname "$OSV_BIN")"
+  download_checked \
+    "https://github.com/google/osv-scanner/releases/download/v$OSV_VERSION/osv-scanner_$p" \
+    "${!sha_var}" "$OSV_BIN" || die "osv-scanner download failed"
+  chmod +x "$OSV_BIN"
+  ok "osv-scanner $OSV_VERSION installed (checksum checked)"
+fi
+
+if command -v uvx > /dev/null; then
+  ok "uv (for Semgrep $SEMGREP_VERSION)"
+else
+  skip "uv is missing, so kit-check can't run Semgrep: brew install uv"
+fi

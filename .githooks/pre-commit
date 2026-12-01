@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The kit's own pre-commit: the secret scan every project gets, then the clean-room check (nothing
+# from an employer's or client's material, by the private denylist bin/kit-clean-room reads).
+set -uo pipefail
+here="$(git rev-parse --show-toplevel)"
+"$here/template/.githooks/pre-commit" || exit 1
+"$here/bin/kit-clean-room" "$here" || exit 1

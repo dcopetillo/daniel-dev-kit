@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# kit-hooks [project folder]: turn on the project's git hooks (.githooks/: the secret scan before
+# every commit and every push). Git doesn't copy this setting when a repository is cloned, so run
+# it once per clone, on each Mac.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+dir="$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null)" || die "${1:-.} isn't in a git repository"
+[ -d "$dir/.githooks" ] || die "$dir has no .githooks folder (kit-adopt adds one)"
+
+current="$(git -C "$dir" config --local core.hooksPath || true)"
+if [ "$current" = .githooks ]; then
+  ok "hooks on (.githooks)"
+else
+  [ -z "$current" ] || skip "replacing core.hooksPath=$current"
+  git -C "$dir" config --local core.hooksPath .githooks
+  ok "hooks on: gitleaks runs before every commit and push"
+fi
+
+if [ ! -x "$GITLEAKS_BIN" ] && ! command -v gitleaks > /dev/null; then
+  skip "gitleaks isn't installed yet, so the hooks would stop every commit: run $KIT_HOME/bin/kit-tools"
+fi

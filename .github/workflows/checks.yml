@@ -1,0 +1,130 @@
+# Reusable: the quality checks for one project. A project's ci.yml calls it on every pull request
+# and every push to main. It finds the project's kind on its own and runs what the project defines:
+#
+#   Node    (package.json)    install from the lockfile, then each of the scripts lint, typecheck,
+#                             test, build that package.json has, in that order
+#   Python  (pyproject.toml)  uv sync from uv.lock, then ruff and pytest when the project has them
+#   neither                   nothing to run; the job passes and says so
+#
+# `commands` replaces all of that with the project's own lines. No secrets, read-only token.
+name: Checks (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Where the project is, relative to the repository root
+        type: string
+        default: "."
+      node-version:
+        type: string
+        default: "22"
+      python-version:
+        type: string
+        default: "3.13"
+      commands:
+        description: Your own check commands, one per line, instead of the automatic ones
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, types, tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: What kind of project is this?
+        id: kind
+        run: |
+          kind=none manager=
+          if [ -f package.json ]; then
+            kind=node
+            if   [ -f pnpm-lock.yaml ];    then manager=pnpm
+            elif [ -f yarn.lock ];         then manager=yarn
+            elif [ -f package-lock.json ]; then manager=npm
+            else
+              echo "::error file=package.json::No lockfile. Run 'npm install' and commit package-lock.json, so CI installs exactly what you tested."
+              exit 1
+            fi
+          elif [ -f pyproject.toml ]; then
+            kind=python
+            if [ ! -f uv.lock ]; then
+              echo "::error file=pyproject.toml::No uv.lock. Run 'uv lock' and commit it, so CI installs exactly what you tested."
+              exit 1
+            fi
+          fi
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "manager=$manager" >> "$GITHUB_OUTPUT"
+          echo "Project kind: $kind ${manager:+($manager)}" >> "$GITHUB_STEP_SUMMARY"
+
+      - if: steps.kind.outputs.kind == 'node'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - if: steps.kind.outputs.kind == 'python'
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Your commands
+        if: inputs.commands != ''
+        env:
+          COMMANDS: ${{ inputs.commands }}
+        run: |
+          printf '%s\n' "$COMMANDS" > "$RUNNER_TEMP/commands.sh"
+          bash -euo pipefail "$RUNNER_TEMP/commands.sh"
+
+      - name: Node - install from the lockfile, then lint, typecheck, test, build
+        if: inputs.commands == '' && steps.kind.outputs.kind == 'node'
+        env:
+          MANAGER: ${{ steps.kind.outputs.manager }}
+        run: |
+          case "$MANAGER" in
+            npm)  npm ci ;;
+            pnpm) corepack enable && pnpm install --frozen-lockfile ;;
+            yarn) corepack enable && yarn install --immutable ;;
+          esac
+          ran=0
+          for script in lint typecheck test build; do
+            if jq -e --arg s "$script" '.scripts[$s]' package.json > /dev/null; then
+              echo "::group::$MANAGER run $script"
+              "$MANAGER" run "$script"
+              echo "::endgroup::"
+              echo "- ran \`$script\`" >> "$GITHUB_STEP_SUMMARY"
+              ran=$((ran + 1))
+            fi
+          done
+          if [ "$ran" -eq 0 ]; then
+            echo "::warning file=package.json::package.json has none of the scripts lint, typecheck, test, build, so nothing was checked."
+          fi
+
+      - name: Python - uv sync, then ruff and pytest
+        if: inputs.commands == '' && steps.kind.outputs.kind == 'python'
+        run: |
+          uv sync --locked
+          if uv run --no-sync ruff --version > /dev/null 2>&1; then
+            uv run --no-sync ruff check .
+            uv run --no-sync ruff format --check .
+            echo "- ran ruff" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if uv run --no-sync pytest --version > /dev/null 2>&1; then
+            uv run --no-sync pytest
+            echo "- ran pytest" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning file=pyproject.toml::pytest isn't installed (uv add --dev pytest), so no tests ran."
+          fi
+
+      - name: Nothing to check
+        if: inputs.commands == '' && steps.kind.outputs.kind == 'none'
+        run: echo "::notice::No package.json or pyproject.toml here, so there is nothing to lint or test. Pass 'commands' to run your own."

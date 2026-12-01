@@ -1,0 +1,45 @@
+# This project's CI, from daniel-dev-kit (@@KIT_REPO@@). The work happens in the kit's reusable
+# workflows, pinned to one commit; Dependabot proposes the kit's new releases.
+#
+#   Checks    lint, typecheck, test, build (whichever package.json or pyproject.toml defines)
+#   Security  secrets (gitleaks), known-vulnerable dependencies (osv-scanner), code (Semgrep)
+#   Deploy    only on main, only after both pass, only once DEPLOY_COMMAND is set (GUIDE.md)
+#
+# Checks and Security are the required checks for merging into main (bin/kit-protect sets that).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 13 * * 1" # Mondays: new advisories appear for code that hasn't changed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Checks
+    if: github.event_name != 'schedule'
+    uses: @@KIT_REPO@@/.github/workflows/checks.yml@@@KIT_SHA@@ # @@KIT_VERSION@@
+
+  security:
+    name: Security
+    uses: @@KIT_REPO@@/.github/workflows/security.yml@@@KIT_SHA@@ # @@KIT_VERSION@@
+
+  deploy:
+    name: Deploy
+    needs: [checks, security]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_COMMAND != ''
+    uses: @@KIT_REPO@@/.github/workflows/deploy.yml@@@KIT_SHA@@ # @@KIT_VERSION@@
+    with:
+      command: ${{ vars.DEPLOY_COMMAND }}
+      url: ${{ vars.DEPLOY_URL }}
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }} # the environment's own DEPLOY_TOKEN wins over this

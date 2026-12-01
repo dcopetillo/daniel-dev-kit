@@ -1,0 +1,4 @@
+# gitleaks: every default rule on. The tests make up their fake tokens when they run, so nothing here
+# needs allowing. If that changes, allow the exact value with a reason.
+[extend]
+useDefault = true

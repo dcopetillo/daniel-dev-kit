@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# kit-new <name> [--github] [--public] [--dir <folder>]: start a new personal project.
+#
+# Makes the folder (in ~/Documents/Personal/<name> by default), starts git on `main`, adds the kit
+# (kit-adopt) and makes the first commit. With --github it also creates the GitHub repository
+# (private unless --public), pushes, and applies the repository rules (kit-protect). In the
+# personal workspace it lists the repo in repos.txt and .gitignore, so the other Mac gets it too.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+name='' github=false visibility=--private parent="$HOME/Documents/Personal"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --github) github=true ;;
+    --public) visibility=--public ;;
+    --dir) parent="${2:?--dir needs a folder}"; shift ;;
+    -*) die "unknown option $1" ;;
+    *) [ -z "$name" ] || die "one name only"; name="$1" ;;
+  esac
+  shift
+done
+[ -n "$name" ] || die "usage: kit-new <name> [--github] [--public] [--dir <folder>]"
+case "$name" in *[!a-z0-9-]*) die "use lowercase letters, digits and dashes for the name (e.g. portfolio-site)" ;; esac
+[ -d "$parent" ] || parent="$PWD"
+dir="$parent/$name"
+[ ! -e "$dir" ] || die "$dir already exists (for an existing project: kit-adopt $dir)"
+
+owner="$(kit_repo)"; owner="${owner%%/*}"
+if $github; then
+  command -v gh > /dev/null || die "--github needs the GitHub CLI: brew install gh, then gh auth login"
+  gh auth status > /dev/null 2>&1 || die "--github needs you signed in: gh auth login"
+  owner="$(gh api user --jq .login)"
+  if gh repo view "$owner/$name" > /dev/null 2>&1; then die "github.com/$owner/$name already exists"; fi
+fi
+
+"$KIT_HOME/bin/kit-tools" # the hooks scan every commit, starting with the first
+
+step "New project: $dir"
+mkdir -p "$dir"
+git -C "$dir" init -q -b main
+cat > "$dir/README.md" <<EOF
+# $name
+
+What this is, in a sentence or two.
+
+## Working on it
+
+See CLAUDE.md for the commands and the rules, and daniel-dev-kit's GUIDE.md for the workflow.
+EOF
+ok "README.md"
+"$KIT_HOME/bin/kit-adopt" "$dir"
+
+step "First commit"
+git -C "$dir" add -A
+git -C "$dir" commit -q -m "Start $name from daniel-dev-kit"
+ok "$(git -C "$dir" log --oneline -1)"
+
+if $github; then
+  step "GitHub"
+  gh repo create "$owner/$name" "$visibility" --source "$dir" --remote origin --push
+  ok "github.com/$owner/$name (${visibility#--})"
+  "$KIT_HOME/bin/kit-protect" "$owner/$name"
+fi
+
+ws="$HOME/Documents/Personal"
+if [ "$parent" = "$ws" ] && [ -f "$ws/repos.txt" ]; then
+  step "Personal workspace"
+  if $github && ! grep -q "^$name " "$ws/repos.txt"; then
+    printf '%-20s git@github.com:%s/%s.git\n' "$name" "$owner" "$name" >> "$ws/repos.txt"
+    ok "repos.txt: $name (setup.sh clones it on the other Mac)"
+  fi
+  if ! grep -qxF "/$name/" "$ws/.gitignore"; then
+    printf '/%s/\n' "$name" >> "$ws/.gitignore"
+    ok ".gitignore: /$name/ (it's its own repository)"
+  fi
+  say "  Commit and push the workspace so the other Mac knows about it."
+fi
+
+say ""
+say "${_bold}Ready:${_reset} $dir"
+$github || say "When you want it on GitHub: gh repo create $owner/$name --private --source $dir --push, then kit-protect $owner/$name"

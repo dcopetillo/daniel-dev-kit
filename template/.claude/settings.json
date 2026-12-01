@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.key)",
+      "Read(./secrets/**)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push origin main:*)"
+    ],
+    "ask": [
+      "Edit(./.github/**)",
+      "Write(./.github/**)",
+      "Edit(./.githooks/**)",
+      "Edit(./.gitleaks.toml)",
+      "Edit(./osv-scanner.toml)",
+      "Bash(git push:*)"
+    ]
+  }
+}

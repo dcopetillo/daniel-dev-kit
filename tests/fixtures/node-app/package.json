@@ -1,0 +1,11 @@
+{
+  "name": "kit-sample-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The sample project the kit's self-test runs its reusable workflows on",
+  "type": "module",
+  "scripts": {
+    "lint": "node --check src/greet.js",
+    "test": "node --test"
+  }
+}

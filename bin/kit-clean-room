@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# kit-clean-room [repo folder]: prove a personal repository holds nothing from an employer or client.
+#
+# Searches every tracked file and every commit message for the words in a private list (names,
+# hosts, account numbers: anything that would mean work material leaked in) and fails if one
+# appears. The list itself stays out of this repository, so publishing the repository never
+# publishes it: by default it's ~/Documents/Personal/dev-kit-private/denylist.txt (synced by the
+# private personal workspace), one case-insensitive extended regex per line, # for comments.
+# KIT_DENYLIST=<file> uses another list. The kit's own pre-commit hook runs this.
+set -uo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+root="$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null)" || die "${1:-.} isn't in a git repository"
+list="${KIT_DENYLIST:-$HOME/Documents/Personal/dev-kit-private/denylist.txt}"
+if [ ! -f "$list" ]; then
+  skip "clean-room check: no denylist at $list, so nothing was checked"
+  exit 0
+fi
+patterns="$(mktemp)"; trap 'rm -f "$patterns"' EXIT
+grep -vE '^[[:space:]]*(#|$)' "$list" > "$patterns" || true
+[ -s "$patterns" ] || { skip "clean-room check: the denylist is empty"; exit 0; }
+
+cd "$root" || exit 1
+found=0
+# Tracked files (what a push or a publish would share), the staged versions included. The
+# denylist pattern itself is never printed, only where it matched.
+hits="$(git ls-files -z | xargs -0 grep -I -n -i -E -f "$patterns" -- 2> /dev/null | cut -d: -f1,2)"
+if [ -n "$hits" ]; then printf '%s\n' "$hits" | sed 's/^/  file /'; found=1; fi
+if git rev-parse --verify -q HEAD > /dev/null; then
+  # One line per commit (its message joined up), then only the short hash of any that match.
+  hits="$(git log --format='%x1e%h %B' | awk 'BEGIN { RS = "\036" } NF { gsub(/\n/, " "); print }' |
+    grep -i -E -f "$patterns" | cut -d' ' -f1)"
+  if [ -n "$hits" ]; then printf '%s\n' "$hits" | sed 's/^/  commit /'; found=1; fi
+fi
+if [ "$found" -ne 0 ]; then
+  bad "clean-room check: denylisted words in the places above. Take them out before this goes anywhere."
+  exit 1
+fi
+ok "clean-room check: nothing from the denylist ($(wc -l < "$patterns" | tr -d ' ') patterns)"

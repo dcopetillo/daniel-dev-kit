@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# kit-check [project folder] [--fast]: run on your Mac what CI will run, before you push.
+#
+#   secrets       gitleaks: uncommitted changes, and this branch's commits since main
+#   dependencies  osv-scanner: every lockfile
+#   code          Semgrep: what this branch adds since main (skipped with --fast)
+#   project       lint, typecheck, test, build from package.json (build skipped with --fast),
+#                 or ruff and pytest for a Python project
+#
+# Same tool versions as CI. Every check runs; the summary at the end says which failed.
+set -uo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+fast=false dir=.
+for arg in "$@"; do
+  case "$arg" in
+    --fast) fast=true ;;
+    -*) die "unknown option $arg" ;;
+    *) dir="$arg" ;;
+  esac
+done
+root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || die "$dir isn't in a git repository"
+cd "$root" || exit 1
+"$KIT_HOME/bin/kit-tools" > /dev/null || die "couldn't install the scanners (run kit-tools to see why)"
+
+base=
+for b in origin/main main; do
+  if git rev-parse --verify --quiet "$b" > /dev/null; then base="$(git merge-base "$b" HEAD)"; break; fi
+done
+
+results=""
+record() { results="$results$1|$2"$'\n'; }
+
+step "Secrets (gitleaks $GITLEAKS_VERSION)"
+s=pass
+"$GITLEAKS_BIN" git --pre-commit --redact --no-banner --log-level warn . || s=FAIL
+if [ -n "$base" ] && [ "$base" != "$(git rev-parse HEAD)" ]; then
+  "$GITLEAKS_BIN" git --redact --no-banner --log-level warn --log-opts="$base..HEAD" . || s=FAIL
+fi
+record secrets "$s"
+
+step "Dependencies (osv-scanner $OSV_VERSION)"
+"$OSV_BIN" scan source --recursive . ; code=$?
+case "$code" in
+  0|128) record dependencies pass ;;
+  1) record dependencies FAIL; say "Update it, or accept it in osv-scanner.toml with a reason and an end date." ;;
+  *) record dependencies "FAIL (osv-scanner couldn't run)" ;;
+esac
+
+if $fast; then
+  record code "skipped (--fast)"
+elif ! command -v uvx > /dev/null; then
+  record code "skipped (no uv: brew install uv)"
+else
+  step "Code (Semgrep $SEMGREP_VERSION)"
+  args=(scan --metrics off --error --severity ERROR --config p/default --quiet)
+  [ -z "$base" ] || [ -n "$(git status --porcelain)" ] || args+=(--baseline-commit "$base")
+  if uvx "semgrep==$SEMGREP_VERSION" "${args[@]}" .; then record code pass; else record code FAIL; fi
+fi
+
+step "Project checks"
+if [ -f package.json ]; then
+  if   [ -f pnpm-lock.yaml ];    then pm=pnpm
+  elif [ -f yarn.lock ];         then pm=yarn
+  else pm=npm; fi
+  if [ ! -d node_modules ]; then
+    say "Installing from the lockfile first."
+    case "$pm" in npm) npm ci ;; pnpm) pnpm install --frozen-lockfile ;; yarn) yarn install --immutable ;; esac
+  fi
+  scripts="lint typecheck test build"
+  $fast && scripts="lint typecheck test"
+  for s in $scripts; do
+    if node -e "process.exit(require('./package.json').scripts?.['$s'] ? 0 : 1)"; then
+      say "-- $pm run $s"
+      if "$pm" run "$s"; then record "$s" pass; else record "$s" FAIL; fi
+    fi
+  done
+elif [ -f pyproject.toml ]; then
+  uv sync --locked || record "uv sync" FAIL
+  if uv run --no-sync ruff --version > /dev/null 2>&1; then
+    if uv run --no-sync ruff check . && uv run --no-sync ruff format --check .; then record ruff pass; else record ruff FAIL; fi
+  fi
+  if uv run --no-sync pytest --version > /dev/null 2>&1; then
+    if uv run --no-sync pytest; then record pytest pass; else record pytest FAIL; fi
+  fi
+else
+  say "No package.json or pyproject.toml: nothing to lint or test."
+fi
+
+step "Summary"
+failed=0
+while IFS='|' read -r name result; do
+  [ -n "$name" ] || continue
+  case "$result" in
+    pass) ok "$name" ;;
+    skipped*) skip "$name: ${result#skipped }" ;;
+    *) bad "$name"; failed=$((failed + 1)) ;;
+  esac
+done <<< "$results"
+if [ "$failed" -gt 0 ]; then
+  say ""; die "$failed check(s) failed: fix them before you push (CI runs the same ones)."
+fi
+say ""; say "${_bold}All clear.${_reset} CI runs the same checks on the pull request."
