@@ -51,6 +51,8 @@ jobs:
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false # only Semgrep runs through uv here; nothing worth caching
 
       - name: Fetch the scanners (pinned, checksums checked)
         run: |

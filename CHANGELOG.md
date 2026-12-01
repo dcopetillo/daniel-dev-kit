@@ -5,6 +5,12 @@ major version may need a project to change something; minor and patch versions n
 
 ## Unreleased
 
+## v0.1.1
+
+- Security: no more "cache will never get invalidated" warning on projects without Python.
+- kit-protect: reports the features a free plan doesn't offer on a private repository (rulesets,
+  secret scanning, private vulnerability reports) as skipped, not failed.
+
 ## v0.1.0
 
 The first release.

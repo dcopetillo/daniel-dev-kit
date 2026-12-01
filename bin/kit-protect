@@ -28,9 +28,9 @@ try() { # <description> <command...>: run one setting, say how it went
   local what="$1" out; shift
   if out="$("$@" 2>&1)"; then ok "$what"; return 0; fi
   case "$out" in
-    *"Upgrade to GitHub Pro"*|*"upgrade"*|*"not available"*|*"Advanced Security"*|*"HTTP 403"*|*"HTTP 422"*)
+    *"Upgrade to GitHub Pro"*|*"upgrade"*|*"not available"*|*"Advanced Security"*|*"HTTP 403"*|*"HTTP 422"*|*"HTTP 404"*)
       if [ "$private" = true ]; then
-        skip "$what: GitHub offers this on private repositories only with a paid plan"
+        skip "$what: not offered on this private repository (a public one, or a paid plan, gets it)"
       else
         skip "$what: GitHub refused ($(printf '%s' "$out" | tail -1))"
       fi ;;
@@ -96,7 +96,10 @@ cat > "$ruleset" <<EOF
   ]
 }
 EOF
-existing="$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "main") | .id' 2>/dev/null || true)"
+# Listing fails where rulesets aren't offered (a private repository on a free plan); creating one
+# then reports that properly below.
+existing="$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "main") | .id' 2> /dev/null)" || existing=''
+case "$existing" in *[!0-9]*) existing='' ;; esac
 if [ -n "$existing" ]; then
   try "ruleset 'main' updated" gh api -X PUT "repos/$repo/rulesets/$existing" --silent --input "$ruleset"
 else
