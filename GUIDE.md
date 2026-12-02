@@ -108,11 +108,12 @@ checks think of the project as it is. Once it's on GitHub, `kit-protect <owner>/
 
 7. **Try it yourself.** Locally, or on your host's preview link if it makes one.
 
-8. **Merge.** Squash merge makes the whole pull request one commit on main, and the branch is
-   deleted:
+8. **Merge.** `kit-merge` merges only if every check is green, and refuses (saying why) if one
+   failed, is still running, or never ran. Squash merge makes the whole pull request one commit on
+   main, and the branch is deleted:
 
    ```bash
-   gh pr merge --squash
+   kit-merge 12          # 12 is the pull request's number; --check only says whether it could
    ```
 
 9. **Back to main**: `git switch main && git pull`.
@@ -186,8 +187,14 @@ Two ways; pick per project.
 
 **On a free GitHub plan, a private repository can't enforce rules or secret scanning**;
 `kit-protect` says which it skipped. A public repository gets them all free; GitHub Pro gets them on
-private ones. Until then the rules are a habit: everything above still runs, it just can't *stop*
-you merging a red pull request.
+private ones. Until then everything above still runs, but GitHub can't *stop* a red pull request
+from being merged. Two things stand in for that lock for free:
+
+- **`kit-merge`** merges only green pull requests. Merge with it instead of GitHub's button.
+- **Claude can't use `gh pr merge`** in a project (`.claude/settings.json` denies it), so when you
+  ask Claude to merge, it goes through `kit-merge`.
+
+GitHub's own merge button still works for you, so that part stays a habit.
 
 ## Keeping projects up to date with the kit
 

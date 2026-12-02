@@ -2,6 +2,17 @@
 
 Why the kit is built the way it is. Newest first.
 
+## 2026-12-01: A merge guard for private repositories
+
+- **`kit-merge` refuses anything that isn't green, and Claude must use it.** GitHub's free plan
+  can't enforce required checks on a private repository, so its merge button works on a red pull
+  request. `kit-merge` checks every check on the latest commit, then merges exactly that commit
+  (`--match-head-commit`). Projects' `.claude/settings.json` denies `gh pr merge`, so Claude can't
+  go around it. *Rejected:* a workflow that reverts a red merge after the fact (main is broken in
+  between, and a bot rewriting main is worse than a person being careful); GitHub Pro (costs money;
+  still the way to get a real lock, and `kit-protect` applies it the moment a plan allows).
+- **What it can't do:** stop a person using GitHub's merge button. That stays a habit.
+
 ## 2026-12-01: The kit is public
 
 - **The kit's repository is public; projects that use it can stay private.** Dependabot couldn't

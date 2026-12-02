@@ -5,6 +5,16 @@ major version may need a project to change something; minor and patch versions n
 
 ## Unreleased
 
+## v0.2.0
+
+- New `kit-merge <pull request>`: merges only when the pull request is open, not a draft, free of
+  conflicts, and every check on its latest commit passed, with Checks and Security among them. It
+  merges exactly the commit it checked. The free stand-in for the rules a private repository on
+  GitHub's free plan can't enforce.
+- Template: Claude can't run `gh pr merge` (`.claude/settings.json`), and CLAUDE.md says to merge
+  with `kit-merge` (projects started earlier: add `"Bash(gh pr merge:*)"` to the deny list in
+  `.claude/settings.json`, and the rule to CLAUDE.md).
+
 ## v0.1.1
 
 - Template: adding or removing a label re-runs CI, so `security-override` takes effect at once

@@ -16,6 +16,9 @@ pull request to a deploy.
 ## Rules for anyone working here, people and agents
 
 - **Work on a branch, merge by pull request.** Nothing is pushed to main directly. The owner merges.
+- **Merge only with `kit-merge <number>`** (in the kit's `bin/`): it merges only a green pull
+  request. `gh pr merge` is blocked for Claude here, because on a free private repository GitHub
+  would merge a red one.
 - **CI must be green** (Checks and Security) before merging. Don't weaken a check to get green:
   fix the cause, or say why in the pull request.
 - **New behaviour gets a test.** A bug fix gets the test that would have caught it.
