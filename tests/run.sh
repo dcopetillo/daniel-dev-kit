@@ -105,6 +105,55 @@ check "passes the sample project (--fast)" "$KIT/bin/kit-check" "$fx" --fast
 echo 'export function broken( {' > "$fx/src/greet.js"
 check "fails when the lint fails" fails "$KIT/bin/kit-check" "$fx" --fast
 
+echo "== kit-merge"
+# A stand-in for the GitHub CLI: `gh pr view` answers from a JSON file through the real jq (so
+# kit-merge's own query is what's tested), and `gh pr merge` only writes down how it was called.
+fake="$TMP/fake-bin"
+mkdir -p "$fake"
+cat > "$fake/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "pr view")
+    while [ $# -gt 0 ]; do [ "$1" = --jq ] && { jq -r "$2" "$FAKE_PR"; exit; }; shift; done; exit 1 ;;
+  "pr merge") echo "$*" >> "$FAKE_MERGES" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$fake/gh"
+export FAKE_PR="$TMP/pr.json" FAKE_MERGES="$TMP/merges.log"
+sha=89abcdef0123456789abcdef0123456789abcdef
+pr_json() { # <draft> <checks as JSON objects, comma-separated>
+  printf '{"state":"OPEN","isDraft":%s,"mergeable":"MERGEABLE","headRefOid":"%s","title":"A change","statusCheckRollup":[%s]}\n' \
+    "$1" "$sha" "$2" > "$FAKE_PR"
+}
+run() { (cd "$TMP" && PATH="$fake:$PATH" "$KIT/bin/kit-merge" "$@" --repo me/app); }
+c() { printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":"%s"}' "$1" "$2" "$3"; }
+green="$(c "$CHECK_CONTEXT_CHECKS" COMPLETED SUCCESS),$(c "$CHECK_CONTEXT_SECURITY" COMPLETED SUCCESS),$(c Deploy COMPLETED SKIPPED)"
+: > "$FAKE_MERGES"
+pr_json false "$green"
+check "--check says a green pull request can merge" run 7 --check
+check "... and merges nothing" test ! -s "$FAKE_MERGES"
+check "merges a green pull request" run 7
+check "... squashed, at exactly the commit it checked" grep -qe "--squash.*--match-head-commit $sha" "$FAKE_MERGES"
+: > "$FAKE_MERGES"
+pr_json false "$(c "$CHECK_CONTEXT_CHECKS" COMPLETED SUCCESS),$(c "$CHECK_CONTEXT_SECURITY" COMPLETED FAILURE)"
+check "refuses when a check failed" fails run 7
+pr_json false "$(c "$CHECK_CONTEXT_CHECKS" COMPLETED SUCCESS),$(c "$CHECK_CONTEXT_SECURITY" IN_PROGRESS '')"
+check "refuses while a check is still running" fails run 7
+pr_json false "$(c "$CHECK_CONTEXT_CHECKS" COMPLETED SUCCESS)"
+check "refuses when Security never ran" fails run 7
+pr_json false "$(c "$CHECK_CONTEXT_CHECKS" COMPLETED SKIPPED),$(c "$CHECK_CONTEXT_SECURITY" COMPLETED SUCCESS)"
+check "refuses when Checks was skipped" fails run 7
+pr_json false ""
+check "refuses a pull request with no checks" fails run 7
+pr_json true "$green"
+check "refuses a draft" fails run 7
+pr_json false "$green,{\"__typename\":\"StatusContext\",\"context\":\"deploy/preview\",\"state\":\"FAILURE\"}"
+check "refuses when an outside status (a preview deploy) failed" fails run 7
+check "... and merged nothing in any of those cases" test ! -s "$FAKE_MERGES"
+pr_json false "$green"
+check "takes a pull request's URL" env PATH="$fake:$PATH" "$KIT/bin/kit-merge" https://github.com/me/app/pull/7 --check
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

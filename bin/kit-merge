@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# kit-merge <pull request> [--repo owner/repo] [--check]: merge a pull request only if it's green.
+#
+# On GitHub's free plan a private repository can't enforce its rules for main, so its merge button
+# works even when checks fail. kit-merge is the lock you can have for free: it merges only when
+#
+#   - the pull request is open, not a draft, and has no merge conflict
+#   - every check on its latest commit has finished, and none failed, was cancelled or timed out
+#   - the kit's two checks, Checks and Security, are among them and passed
+#
+# and then merges exactly the commit it checked (squash, branch deleted), so a push that lands while
+# it's checking can't slip through. Anything else: it says why, and merges nothing.
+#
+#   <pull request>   a number, or its URL
+#   --repo           the repository (default: the one this folder pushes to)
+#   --check          say whether it could merge, and stop there
+#
+# The project's .claude/settings.json makes Claude use this instead of `gh pr merge`. GitHub's own
+# merge button still works for a person: kit-merge guards what goes through it, nothing else.
+set -uo pipefail
+# shellcheck source=lib/common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+
+usage="usage: kit-merge <pull request> [--repo owner/repo] [--check]"
+pr='' repo='' only_check=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) [ $# -ge 2 ] || die "$usage"; repo="$2"; shift 2 ;;
+    --check) only_check=true; shift ;;
+    -h|--help) say "$usage"; exit 0 ;;
+    -*) die "$usage" ;;
+    *) [ -z "$pr" ] || die "$usage"; pr="$1"; shift ;;
+  esac
+done
+[ -n "$pr" ] || die "$usage"
+case "$pr" in
+  https://github.com/*/pull/*) # a URL names its own repository
+    repo="${pr#https://github.com/}"; repo="${repo%%/pull/*}"
+    pr="${pr##*/pull/}"; pr="${pr%%[/?#]*}" ;;
+esac
+case "$pr" in ''|*[!0-9]*) die "$usage" ;; esac
+[ -n "$repo" ] || repo="$(repo_of .)"
+[ -n "$repo" ] || die "can't tell the repository from this folder: pass --repo owner/repo"
+command -v gh > /dev/null || die "needs the GitHub CLI: brew install gh, then gh auth login"
+
+# One read of the pull request, so every answer below describes the same commit. Each check becomes
+# a line "<bucket><TAB><name>", where bucket is pass, skip, wait or fail.
+facts="$(gh pr view "$pr" --repo "$repo" \
+  --json state,isDraft,mergeable,headRefOid,title,statusCheckRollup --jq '
+    "state\t\(.state)", "draft\t\(.isDraft)", "mergeable\t\(.mergeable)",
+    "head\t\(.headRefOid)", "title\t\(.title)",
+    (.statusCheckRollup[]? |
+      (if .__typename == "StatusContext" then
+         {name: .context,
+          bucket: ({"SUCCESS": "pass", "PENDING": "wait", "EXPECTED": "wait"}[.state] // "fail")}
+       else
+         {name: .name,
+          bucket: (if .status != "COMPLETED" then "wait"
+                   else ({"SUCCESS": "pass", "SKIPPED": "skip", "NEUTRAL": "skip"}[.conclusion] // "fail")
+                   end)}
+       end) | "check\t\(.bucket)\t\(.name)")')" \
+  || die "can't read pull request $pr in $repo (does it exist, and are you signed in to gh?)"
+
+field() { printf '%s\n' "$facts" | awk -F '\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print; exit }'; }
+checks="$(printf '%s\n' "$facts" | awk -F '\t' '$1 == "check" { print $2 "\t" $3 }')"
+head="$(field head)"
+
+step "Pull request $pr: $(field title)"
+reasons=0
+refuse() { bad "$1"; reasons=$((reasons + 1)); }
+
+if [ "$(field state)" != OPEN ]; then
+  refuse "it isn't open (it's $(field state | tr '[:upper:]' '[:lower:]'))"
+else
+  [ "$(field draft)" = false ] || refuse "it's a draft: mark it ready for review first"
+  case "$(field mergeable)" in
+    CONFLICTING) refuse "it conflicts with main: bring main into the branch and resolve it" ;;
+    UNKNOWN) refuse "GitHub is still working out whether it merges cleanly: try again in a minute" ;;
+  esac
+fi
+
+if [ -z "$checks" ]; then
+  refuse "no checks have run on it, so nothing says it's green"
+else
+  while IFS="$(printf '\t')" read -r bucket name; do
+    case "$bucket" in
+      pass) ok "$name" ;;
+      skip) skip "$name (skipped)" ;;
+      wait) refuse "$name is still running: wait for it" ;;
+      *) refuse "$name failed" ;;
+    esac
+  done <<EOF
+$checks
+EOF
+  tab="$(printf '\t')"
+  for required in "$CHECK_CONTEXT_CHECKS" "$CHECK_CONTEXT_SECURITY"; do
+    if printf '%s\n' "$checks" | grep -qxF "skip$tab$required"; then
+      refuse "$required was skipped, and it must pass"
+    elif ! printf '%s\n' "$checks" | grep -qF "$tab$required"; then
+      refuse "$required didn't run (is the project on the kit's CI?)"
+    fi
+  done
+fi
+
+say ""
+if [ "$reasons" -gt 0 ]; then
+  die "not merging: $reasons thing(s) above must be fixed first. Nothing was changed."
+fi
+if [ "$only_check" = true ]; then
+  ok "green: it can be merged (--check, so nothing was merged)"
+  exit 0
+fi
+gh pr merge "$pr" --repo "$repo" --squash --delete-branch --match-head-commit "$head" \
+  || die "GitHub refused the merge (above). If a new commit arrived, its checks must pass first."
+ok "merged pull request $pr into main (squash), at the commit that was checked (${head:0:7})"

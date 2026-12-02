@@ -23,10 +23,11 @@ where the ideas come from and how the kit stays free of anyone else's material.
 bin/kit-new my-site --github      # a new project: folder, git, CI, rules, GitHub repo
 bin/kit-adopt ~/path/to/project   # the same for a project that already exists
 bin/kit-check                     # before pushing: what CI will run, on your Mac
+bin/kit-merge 12                  # merge pull request 12, only if it's green
 ```
 
 Then work on a branch, open a pull request, let **Checks** and **Security** go green, add the
-`ai-review` label if you'd like a second pair of eyes, and merge.
+`ai-review` label if you'd like a second pair of eyes, and merge with `kit-merge`.
 
 ## What's in it
 
@@ -38,7 +39,7 @@ Then work on a branch, open a pull request, let **Checks** and **Security** go g
 | `.github/workflows/deploy.yml` | Reusable: deploy from main, after the checks, through a GitHub environment |
 | `.github/workflows/self-test.yml` | The kit's own CI: lints every workflow and script, runs the tests, dogfoods the workflows |
 | `template/` | What a project gets: callers for the workflows, Dependabot, hooks, CLAUDE.md, SECURITY.md… |
-| `bin/` | `kit-new`, `kit-adopt`, `kit-protect`, `kit-check`, `kit-hooks`, `kit-tools`, `kit-release`, `kit-clean-room` |
+| `bin/` | `kit-new`, `kit-adopt`, `kit-protect`, `kit-check`, `kit-merge`, `kit-hooks`, `kit-tools`, `kit-release`, `kit-clean-room` |
 | `lib/` | Shared shell code and the pinned scanner versions |
 | `tests/` | End-to-end tests of the scripts, and the sample project CI runs on |
 | `docs/decisions.md` | Why the kit is built the way it is |

@@ -22,7 +22,9 @@ pass.
 **Why:** people forget to run the tests; machines don't. A check that isn't *required* gets skipped
 on the busy day it matters.
 
-**Here:** **Checks** (lint, types, tests, build) and **Security** are required on main.
+**Here:** **Checks** (lint, types, tests, build) and **Security** are required on main. Where
+GitHub can't enforce that (a private repository on the free plan), `kit-merge` refuses to merge
+anything that isn't green.
 Reading: GitHub Docs, "About protected branches: require status checks".
 
 ## 3. Reproducible installs: the lockfile is the truth

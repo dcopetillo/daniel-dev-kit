@@ -8,7 +8,8 @@
       "Read(./secrets/**)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
-      "Bash(git push origin main:*)"
+      "Bash(git push origin main:*)",
+      "Bash(gh pr merge:*)"
     ],
     "ask": [
       "Edit(./.github/**)",
