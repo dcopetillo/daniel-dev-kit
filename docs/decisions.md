@@ -2,6 +2,15 @@
 
 Why the kit is built the way it is. Newest first.
 
+## 2026-12-01: The kit is public
+
+- **The kit's repository is public; projects that use it can stay private.** Dependabot couldn't
+  read the kit while it was private, so it couldn't propose kit releases to projects. A public
+  repository also gets rulesets, secret scanning and push protection on GitHub's free plan. Nothing
+  in the kit is secret, and the clean-room check (`kit-clean-room`) runs before every commit.
+  *Rejected:* staying private on a paid plan (it costs money every month for a repository with
+  nothing to hide).
+
 ## 2026-12-01: The first design
 
 - **One central kit, pinned by commit.** Projects call the kit's reusable workflows at a release's
